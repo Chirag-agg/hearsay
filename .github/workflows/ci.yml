@@ -67,6 +67,37 @@ jobs:
       - name: The detective solves the case through MCP tools
         run: python scripts/run_detective.py --check
 
+  embedded:
+    name: Backend checks (embedded FalkorDB, as on Vercel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FALKORDB_EMBEDDED: "1"
+      REPLAY: "1"
+      GAME_SEED: "42"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt httpx
+
+      - name: Same checks, same answers
+        run: |
+          python scripts/seed.py
+          python scripts/smoke_cypher.py
+          python scripts/replay_demo.py
+          python scripts/run_detective.py --check
+
+      - name: A game survives losing its instance
+        run: python scripts/check_snapshots.py
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

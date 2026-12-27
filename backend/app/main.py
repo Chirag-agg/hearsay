@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
-from app import db, events, games, play
+from app import db, events, games, play, snapshots
 from app.case import verdict
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(message)s")
@@ -56,9 +56,9 @@ app.add_middleware(StripPrefix, prefix=os.getenv("API_PREFIX", "/api"))
 async def falkordb_unreachable(request: Request, exc: Exception) -> JSONResponse:
     """A wrong FALKORDB_HOST/PORT or a paused Cloud instance: say so instead of a bare 500."""
     host, port = db.endpoint()
-    logging.getLogger("hearsay").error("FalkorDB unreachable at %s:%s: %s", host, port, exc)
-    return JSONResponse(status_code=503, content={
-        "detail": f"can't reach FalkorDB at {host}:{port} (check FALKORDB_HOST and FALKORDB_PORT)"})
+    logging.getLogger("hearsay").error("FalkorDB unreachable at %s:%s (check FALKORDB_HOST and FALKORDB_PORT): %s",
+                                       "embedded" if db.embedded() else host, port, exc)
+    return JSONResponse(status_code=503, content={"detail": "the village's memory is offline, try again shortly"})
 
 
 @app.on_event("startup")
@@ -75,9 +75,11 @@ def seed_if_missing() -> None:
         log.warning("could not check or seed the templates at startup: %s", exc)
 
 
-def _call(fn, *args, **kwargs):
+def _call(fn, g: str, *args, **kwargs):
+    """Run a read on game g."""
     try:
-        return fn(*args, **kwargs)
+        snapshots.load(g)
+        return fn(g, *args, **kwargs)
     except games.GameNotFound as exc:
         raise HTTPException(status_code=404, detail=f"no game {exc.args[0]!r}") from None
     except play.BadRequest as exc:
@@ -86,6 +88,14 @@ def _call(fn, *args, **kwargs):
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+def _change(fn, g: str, *args, **kwargs):
+    """Run something that changes game g, then save the game for other instances."""
+    with snapshots.lock(g):
+        result = _call(fn, g, *args, **kwargs)
+        snapshots.save(g)
+    return result
 
 
 class AskBody(BaseModel):
@@ -113,7 +123,9 @@ def health() -> dict:
 @app.post("/games")
 def create_game() -> dict:
     """Copy the 13 template graphs (already 12 gossip ticks in) into a new game."""
-    return games.create_game()
+    game = games.create_game()
+    snapshots.save(game["game_id"])
+    return game
 
 
 @app.get("/games/{g}")
@@ -123,7 +135,7 @@ def game_status(g: str) -> dict:
 
 @app.post("/games/{g}/session")
 def new_session(g: str) -> dict:
-    return _call(games.new_session, g)
+    return _change(games.new_session, g)
 
 
 @app.get("/games/{g}/village")
@@ -135,7 +147,7 @@ def village(g: str) -> dict:
 @app.post("/games/{g}/ask")
 def ask(g: str, body: AskBody) -> dict:
     """Question a villager. Costs 30 in-game minutes and runs one gossip tick."""
-    return _call(play.ask, g, body.villager_id, body.question,
+    return _change(play.ask, g, body.villager_id, body.question,
                  cite_statement_ids=body.cite_statement_ids, about_claim_id=body.about_claim_id)
 
 
@@ -167,12 +179,12 @@ def suspects(g: str, sighting: str | None = None) -> dict:
 @app.post("/games/{g}/detective")
 def detective(g: str, body: DetectiveBody) -> dict:
     from app.detective.agent import run_detective
-    return _call(run_detective, g, max_steps=body.max_steps)
+    return _change(run_detective, g, max_steps=body.max_steps)
 
 
 @app.post("/games/{g}/accuse")
 def accuse(g: str, body: AccuseBody) -> dict:
-    return _call(verdict.accuse, g, body.suspect_id, body.motive, body.statement_ids)
+    return _change(verdict.accuse, g, body.suspect_id, body.motive, body.statement_ids)
 
 
 @app.get("/games/{g}/reveal")

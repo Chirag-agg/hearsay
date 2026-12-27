@@ -74,6 +74,9 @@ Open http://localhost:5173. FalkorDB Browser is at http://localhost:3000.
 
 Everything in Docker instead: `docker compose up --build`, then http://localhost:5173 (the backend seeds the templates on first start).
 
+**No database server:** on Linux with Python 3.12+, set `FALKORDB_EMBEDDED=1` and FalkorDB runs inside the backend
+([FalkorDBLite](https://github.com/FalkorDB/falkordblite)). Every query and check gives the same answers.
+
 **FalkorDB Cloud:** set `FALKORDB_HOST` (no port), `FALKORDB_PORT`, `FALKORDB_USERNAME` and `FALKORDB_PASSWORD` in `.env`. On the 100 MB tier each game uses about 14 MB, so `MAX_GAMES=5` keeps the newest five games and deletes the least recently used one.
 
 If something else already uses port 6379 (an error like `unknown command 'GRAPH.LIST'` means you reached a plain Redis), set `FALKORDB_HOST_PORT=6380` and `FALKORDB_PORT=6380` in `.env`.
@@ -86,18 +89,18 @@ The repository deploys to Vercel as one project with two [services](https://verc
 the Vite frontend at `/` and the FastAPI backend at `/api` on the same domain. The browser calls the backend
 directly, so neither service needs a binding.
 
-1. Create a FalkorDB Cloud instance (Vercel can't run FalkorDB itself) and seed its template graphs once from your machine:
-   `FALKORDB_HOST=... FALKORDB_PORT=... FALKORDB_USERNAME=... FALKORDB_PASSWORD=... python scripts/seed.py` (about 45 s).
-   The backend also seeds them on first use if they are missing.
+1. Nothing to set up for the database: FalkorDB runs embedded in the backend and seeds itself in under a second. Each
+   game is saved to Vercel's Runtime Cache after every change (`app/snapshots.py`), so it survives its instance being
+   replaced. Games are kept for a day.
 2. In Vercel, import the repository, keep the root directory `./`, and choose **Import multi-service project**.
 3. Add the environment variables (Production and Preview):
 
    | Variable | Value |
    | --- | --- |
-   | `FALKORDB_HOST`, `FALKORDB_PORT`, `FALKORDB_USERNAME`, `FALKORDB_PASSWORD` | your FalkorDB Cloud connection |
+   | `FALKORDB_EMBEDDED` | `1`. To use FalkorDB Cloud instead, leave it out and set `FALKORDB_HOST`, `FALKORDB_PORT`, `FALKORDB_USERNAME` and `FALKORDB_PASSWORD` |
    | `REPLAY` | `1` for template answers with no LLM, or leave unset to use the LLM below |
    | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | optional: villagers' voices and the detective's tool picking (Groq by default) |
-   | `MAX_GAMES` | optional: games kept at once (default 5, sized for the 100 MB Cloud tier) |
+   | `MAX_GAMES` | optional: games kept at once (default 5, sized for FalkorDB Cloud's 100 MB tier) |
 
 4. Deploy. The frontend is built with `VITE_API_URL=/api` (from `frontend/.env.production`), and the backend accepts
    every route both at `/` and under `/api`.
@@ -137,6 +140,7 @@ Every check below runs in CI on each push and pull request (GitHub Actions, agai
 
 | Script | Checks |
 | --- | --- |
+| `check_snapshots.py` | A game survives losing its serverless instance, through the real API routes (embedded FalkorDB) |
 | `smoke_cypher.py` | Every query runs on FalkorDB with the expected answers on a fixture, then on the seeded templates |
 | `check_engine.py` | The same seed gives the same village: reseeding and two games match node for node |
 | `check_agent.py` | Villagers answer the demo's questions from the right claims; the guardrail rejects invented details |
@@ -178,6 +182,7 @@ Every check below runs in CI on each push and pull request (GitHub Actions, agai
 backend/
   app/main.py          FastAPI routes and the WebSocket
   app/db.py            FalkorDB client, graph names, db.run (every query, logged)
+  app/snapshots.py     saves and restores games when FalkorDB runs embedded on Vercel
   app/queries/         one .cypher file per query (all listed below)
   app/scenario/        hollowmere.json (the case) and the tpl_* loader
   app/seed.py          builds the templates and runs the pre-game gossip

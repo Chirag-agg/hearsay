@@ -40,8 +40,17 @@ def endpoint() -> tuple[str, int]:
     return host, int(port)
 
 
+def embedded() -> bool:
+    """FALKORDB_EMBEDDED=1 runs FalkorDB inside this process's machine instead of connecting to one."""
+    return os.getenv("FALKORDB_EMBEDDED", "0") == "1"
+
+
 def connect() -> FalkorDB:
     """A new client. Most code should use `client()`, which shares one connection pool."""
+    if embedded():
+        from redislite.falkordb_client import FalkorDB as EmbeddedFalkorDB  # Linux and macOS only
+
+        return EmbeddedFalkorDB(os.getenv("FALKORDB_EMBEDDED_FILE", "/tmp/hearsay.db"))
     host, port = endpoint()
     return FalkorDB(
         host=host,

@@ -1,5 +1,8 @@
 fastapi
 uvicorn[standard]
 falkordb>=1.8
+# FalkorDB inside the backend itself (FALKORDB_EMBEDDED=1), and the cache its games are saved to on Vercel
+falkordblite==1.0.0; sys_platform == "linux" and python_version >= "3.12"
+vercel-cache>=0.9; python_version >= "3.12"
 mcp>=2.3
 python-dotenv

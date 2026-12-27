@@ -26,6 +26,18 @@ def publish(g: str, events: list[dict]) -> list[dict]:
     return out
 
 
+def export(g: str) -> dict:
+    """The log and its position, for a snapshot of the game."""
+    with _lock:
+        return {"next": _next[g], "log": list(_log[g])}
+
+
+def adopt(g: str, saved: dict) -> None:
+    with _lock:
+        _log[g] = deque(saved["log"], maxlen=MAX_EVENTS)
+        _next[g] = saved["next"]
+
+
 def since(g: str, seq: int) -> list[dict]:
     with _lock:
         return [e for e in _log.get(g, ()) if e["seq"] >= seq]

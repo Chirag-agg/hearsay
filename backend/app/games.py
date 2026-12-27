@@ -45,6 +45,15 @@ def delete_game(g: str) -> None:
     _meta("MATCH (g:Game {id: $id}) DELETE g", {"id": g})
 
 
+def adopt(game: dict) -> None:
+    """Register a game restored from a snapshot, making room for it like a new one."""
+    with _create_lock:
+        live = [x for x in list_games() if x["id"] != game["id"]]
+        while len(live) >= MAX_GAMES:
+            delete_game(live.pop(0)["id"])
+        _meta("MERGE (g:Game {id: $id}) SET g = $game", {"id": game["id"], "game": game})
+
+
 def create_game() -> dict:
     from app import seed
 
