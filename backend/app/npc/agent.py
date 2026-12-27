@@ -98,7 +98,7 @@ class Villager:
             replay: bool | None = None, root_id: str | None = None) -> dict:
         """Answer a question. With root_id (following "who told you?"), the villager is asked for
         their own version of that rumor (Q1d) instead of what the question's keywords pick."""
-        replay = replay_mode() if replay is None else replay
+        replay = (replay_mode() or self.graphs.prefix in llm.TEMPLATES_ONLY) if replay is None else replay
         trust = self.me.get("player_trust", 0.5) if trust is None else trust
         parsed = self.parser.parse(question)
         if root_id:

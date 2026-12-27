@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from app import db, events, games
@@ -19,6 +20,7 @@ from app.npc import llm
 
 SERVER = Path(__file__).resolve().parents[2] / "mcp_server" / "server.py"
 RESULT_CHARS = 2500
+LLM_BUDGET_S = float(os.getenv("DETECTIVE_LLM_BUDGET_S", "60"))  # a serverless request has 120 s in all
 
 
 class Detective:
@@ -176,9 +178,13 @@ async def with_llm(det: Detective) -> tuple[str, bool]:
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Solve the case. You have {det.max_steps} tool calls."}]
     nudged = False
+    deadline = time.monotonic() + LLM_BUDGET_S
     while len(det.steps) < det.max_steps:
+        left = deadline - time.monotonic()
+        if left < 3:
+            raise TimeoutError("out of time")
         body = {"model": os.environ["LLM_MODEL"], "messages": messages, "tools": tools, "temperature": 0.2}
-        msg = llm.chat(body, retries=4, max_wait_s=30, timeout_s=60)  # the detective can wait out a rate limit
+        msg = llm.chat(body, retries=2, max_wait_s=min(15, left / 3), timeout_s=left)  # it can wait out a short rate limit
         messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
         calls = msg.get("tool_calls") or []
         if not calls:
@@ -238,10 +244,13 @@ async def _run(g: str, max_steps: int) -> dict:
         if not accused:  # finish from the board as it stands
             mode = f"llm for {len(det.steps)} steps, then scripted ({why})"
             det.max_steps = len(det.steps) + FINISH_STEPS
+            llm.TEMPLATES_ONLY.add(db.game(g).prefix)  # the villagers must not wait for the LLM either
             try:
                 report = await scripted(det)
             except StopIteration:
                 report = "Out of steps."
+            finally:
+                llm.TEMPLATES_ONLY.discard(db.game(g).prefix)
         return {"mode": mode, "steps": det.steps, "report": report}
 
 

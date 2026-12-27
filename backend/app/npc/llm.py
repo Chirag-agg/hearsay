@@ -18,6 +18,7 @@ from app.engine.gossip import hhmm
 
 BASE_URLS = {"groq": "https://api.groq.com/openai/v1", "openai": "https://api.openai.com/v1"}
 TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "30"))
+TEMPLATES_ONLY: set[str] = set()  # games whose villagers answer without the LLM for now (graph prefix)
 
 
 def configured() -> bool:
